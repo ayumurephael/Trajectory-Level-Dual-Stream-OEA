@@ -1,0 +1,18 @@
+{
+  "architecture_id": "looped-trajectory-level-oea-4x2-v1",
+  "patch_width": 8,
+  "stream_width": 192,
+  "heads": 6,
+  "unique_blocks": 4,
+  "loops": 2,
+  "root_seeds": 4,
+  "point_seeds": 2,
+  "patch_chunk_size": 8,
+  "source_chunk_size": 128,
+  "history_backend": "auto",
+  "history_tile_size": 64,
+  "checkpoint_blocks": true,
+  "checkpoint_decoder": true,
+  "projection_epsilon": 0.000001,
+  "trajectory_rms_epsilon": 0.000001
+}

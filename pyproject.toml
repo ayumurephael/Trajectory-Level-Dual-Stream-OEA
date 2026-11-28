@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trajectory-level-dual-stream-oea"
+version = "0.1.0"
+description = "Looped Trajectory-Level OEA for multivariate root-cause localization and anomaly detection"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+dependencies = ["torch>=2.5", "numpy>=1.25", "scipy>=1.11", "scikit-learn>=1.4", "pandas>=2.0", "requests>=2.30"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+industrial = ["openpyxl>=3.1", "xlrd>=2.0"]
+benchmarks = ["statsmodels>=0.14", "matplotlib>=3.7", "tqdm>=4.66"]
+author = ["einops>=0.8", "jaxtyping>=0.3"]
+
+[project.scripts]
+oea-train = "shifted_attention.train:main"
+oea-evaluate = "shifted_attention.evaluation.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["shifted_attention*"]
+
+[tool.setuptools.package-data]
+"shifted_attention.evaluation" = ["*.json","*.csv"]
