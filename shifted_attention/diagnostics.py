@@ -33,8 +33,8 @@ def trace_window(model, values, observed, time, channel_valid, queries=(), row_v
     """Return records at all depths. Each requested (batch,sensor,patch) is zero-based.
 
     token_mass[h,j,q] gives the individual source token's probability; lag_mass[h,0]
-    denotes one patch back. Empty sets have zero mass. Direction cosines compare
-    each block to its first-pass context and use NaN for zero-norm trajectories.
+    denotes one patch back. Empty sets have zero mass. Block IDs start at zero.
+    Energy is accumulated over the full patch trajectory for each sensor and head.
     """
     state, valid, pe, _ = model.tokenize(values, observed, time, channel_valid, row_valid)
     queries = list(queries)
@@ -43,26 +43,19 @@ def trace_window(model, values, observed, time, channel_valid, queries=(), row_v
             raise ValueError("Diagnostic query outside [batch,channel,patch].")
     residual = model.initial_residual(state, valid)
     order, inverse = model._time_order(valid)
-    first = {}
     records = []
-    for stack_pass in range(model.config.loops):
-        for block_id, block in enumerate(model.blocks):
-            prev = state
-            state, q, k, _, context = block.update_state(state, valid, pe, order, inverse)
-            before = residual.unflatten(-1, context.shape[-2:]).square().sum((2, 4))
-            residual = _reject(residual, context, model.config.projection_epsilon)
-            after = residual.unflatten(-1, context.shape[-2:]).square().sum((2, 4))
-            if stack_pass == 0:
-                first[block_id] = context
-            baseline = first[block_id]
-            norm = torch.sqrt(baseline.square().sum((2, 4)) * context.square().sum((2, 4)))
-            dot = (context * baseline).sum((2, 4))
-            cosine = torch.where(norm > 0, dot / norm.clamp_min(torch.finfo(norm.dtype).tiny), torch.nan)
-            roots, root_valid = model.root_head(state, residual, valid)
-            records.append({"step":len(records)+1, "stack_pass":stack_pass, "block":block_id,
-                            "root_logits":roots.cpu(), "root_valid":root_valid.cpu(),
-                            "state_delta_norm":torch.linalg.vector_norm(state-prev, dim=(2,3)).cpu(),
-                            "residual_energy":after.cpu(), "energy_removed":(before-after).cpu(),
-                            "first_pass_context_cosine":cosine.cpu(),
-                            "routes":{key:_routes(q,k,valid,*key) for key in queries}})
+    for block_id, block in enumerate(model.blocks):
+        previous = state
+        state, q, k, _, context = block.update_state(state, valid, pe, order, inverse)
+        before = residual.unflatten(-1, context.shape[-2:]).square().sum((2, 4))
+        residual = _reject(residual, context, model.config.projection_epsilon)
+        after = residual.unflatten(-1, context.shape[-2:]).square().sum((2, 4))
+        roots, root_valid = model.root_head(state, residual, valid)
+        records.append({
+            "step": block_id + 1, "block": block_id,
+            "root_logits": roots.cpu(), "root_valid": root_valid.cpu(),
+            "state_delta_norm": torch.linalg.vector_norm(state - previous, dim=(2, 3)).cpu(),
+            "residual_energy": after.cpu(), "energy_removed": (before - after).cpu(),
+            "routes": {key: _routes(q, k, valid, *key) for key in queries},
+        })
     return records

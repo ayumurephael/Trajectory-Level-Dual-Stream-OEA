@@ -215,7 +215,7 @@ def run(args):
         identity = model.identity
     else:
         model = Predictor(args.checkpoint,args.device)
-        identity = {"predictor":"looped-oea","checkpoint_sha256":digest(args.checkpoint),
+        identity = {"predictor":model.model.config.architecture_id,"checkpoint_sha256":digest(args.checkpoint),
                     "precision":model.precision}
     rows, alarms = [],[]
     for rec in ledger:

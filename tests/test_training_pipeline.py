@@ -121,7 +121,7 @@ def test_training_validation_resume_and_inference(release, tmp_path, monkeypatch
         def run(output, resume=False):
             argv = ["train", "--dataset",str(release),"--output",str(output),"--fixture","--device","cpu",
                     "--workers","0","--steps","2","--interval","1","--warmup","1","--global-batch","2",
-                    "--microbatch","1","--eval-batch","2","--patch-width","4","--unique-blocks","4","--loops","2"]
+                    "--microbatch","1","--eval-batch","2","--patch-width","4"]
             monkeypatch.setattr(sys, "argv", argv + (["--resume"] if resume else []))
             trainer.main()
 
@@ -142,7 +142,8 @@ def test_training_validation_resume_and_inference(release, tmp_path, monkeypatch
         repeated = json.loads((resumed/"complete.json").read_text(encoding="utf8"))
         assert repeated == record
         a,b = [torch.load(path/"latest.pt",map_location="cpu",weights_only=False) for path in (full,resumed)]
-        assert a["model_config"]["unique_blocks"] == 4 and a["model_config"]["loops"] == 2
+        assert a["model_config"]["unique_blocks"] == 8 and a["model_config"]["loops"] == 1
+        assert a["model_config"]["architecture_id"] == "trajectory-level-dual-stream-oea-8x1-v1"
         for name, value in a["model"].items():
             torch.testing.assert_close(value,b["model"][name],rtol=0,atol=0)
         for i, state in a["optimizer"]["state"].items():
@@ -156,6 +157,17 @@ def test_training_validation_resume_and_inference(release, tmp_path, monkeypatch
         reference = series[:6].copy()
         predictor = Predictor(full/"best.pt","cpu")
         twin = Predictor(resumed/"best.pt","cpu")
+        # Exercise the public inference loader and training-resume guard with a
+        # checkpoint carrying an incompatible recurrent topology, before loading weights.
+        foreign = dict(a["model_config"], architecture_id="looped-trajectory-level-oea-4x2-v1",
+                       unique_blocks=4, loops=2)
+        incompatible = {"model_config": foreign, "contract": a["contract"], "model": {}}
+        foreign_path = tmp_path / "foreign.pt"
+        torch.save(incompatible, foreign_path)
+        with pytest.raises(ValueError, match="checkpoint architecture"):
+            Predictor(foreign_path, "cpu")
+        with pytest.raises(ValueError, match="checkpoint architecture"):
+            trainer.check_checkpoint_contract(incompatible, a["contract"])
         for engine in (predictor, twin):
             scores, hits = engine.anomaly(series,clock,ref=reference,width=8,stride=4)
             assert np.isfinite(scores).all() and hits[7]==0 and scores[7]==0

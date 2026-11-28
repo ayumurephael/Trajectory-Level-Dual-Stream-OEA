@@ -1,10 +1,10 @@
-from copy import deepcopy
+from dataclasses import asdict
 
 import pytest
 import torch
 
 from shifted_attention.config import ModelConfig
-from shifted_attention.model import LoopedTrajectoryOEA, _prefix_patch_medians, patch_positions
+from shifted_attention.model import TrajectoryLevelOEA, _prefix_patch_medians, patch_positions
 
 
 @pytest.fixture(autouse=True)
@@ -17,7 +17,7 @@ def single_thread():
 
 
 def tiny(**kw):
-    return LoopedTrajectoryOEA(ModelConfig(**dict({"stream_width": 12, "patch_width": 2,
+    return TrajectoryLevelOEA(ModelConfig(**dict({"stream_width": 12, "patch_width": 2,
                                                     "checkpoint_blocks": False,
                                                     "checkpoint_decoder": False}, **kw)))
 
@@ -64,21 +64,24 @@ def test_clock_median_exact_prefix_with_duplicates_and_missing_gaps():
     torch.testing.assert_close(result[0,1,0], torch.sin(torch.tensor(7./12.,dtype=torch.float64)))
 
 
-def test_four_distinct_blocks_order_and_parameter_accounting():
-    production = LoopedTrajectoryOEA()
-    assert sum(p.numel() for p in production.parameters()) == 8632130
-    assert len(production.blocks) == 4 and len({id(b.query.weight) for b in production.blocks}) == 4
+def test_eight_independent_blocks_order_and_parameter_accounting():
+    production = TrajectoryLevelOEA()
+    assert sum(p.numel() for p in production.parameters()) == 11_002_946
+    assert len(production.blocks) == production.config.depth == 8
+    # Each parameter has its own storage, including equivalent projections at distinct depths.
+    parameters = [param for block in production.blocks for param in block.parameters()]
+    assert len({p.untyped_storage().data_ptr() for p in parameters}) == len(parameters)
     model = tiny().double()
     called = []
     handles = [b.register_forward_hook(lambda _, args, result, i=i: called.append(i))
                for i,b in enumerate(model.blocks)]
-    assert_same(model(*inputs()), model(*inputs()))
+    model(*inputs())
     for handle in handles:
         handle.remove()
-    assert called == [0,1,2,3] * 4
+    assert called == list(range(8))
 
 
-def test_heads_masks_permutation_replay_and_reload():
+def test_heads_masks_permutation_and_reload():
     torch.manual_seed(11)
     model = tiny().double().eval()
     x, measured, clock, channels, rows = inputs()
@@ -92,36 +95,44 @@ def test_heads_masks_permutation_replay_and_reload():
     for name in dynamic:
         expected = dynamic[name][:,perm] if name.startswith("root_") else dynamic[name]
         torch.testing.assert_close(expected, changed[name], atol=1e-10,rtol=1e-10)
-    replay = model.replay_window(x, measured, clock, channels, rows)
-    assert_same(dynamic, replay["dynamic"])
-    for item in replay.values():
-        torch.testing.assert_close(item["anomaly_logits"], dynamic["anomaly_logits"])
-    assert not torch.allclose(replay["first_context"]["root_logits"], dynamic["root_logits"])
-    loaded = tiny().double().eval()
+    restored = ModelConfig.from_checkpoint(asdict(model.config))
+    loaded = TrajectoryLevelOEA(restored).double().eval()
     loaded.load_state_dict(model.state_dict(), strict=True)
     assert_same(dynamic, loaded(x, measured, clock, channels, rows))
 
 
-def test_eight_untied_copies_gradient_sum_equals_four_twice():
+def test_all_eight_layers_backpropagate_and_checkpointing_preserves_gradients():
     torch.manual_seed(94)
-    shared = tiny(checkpoint_blocks=True, checkpoint_decoder=True).double().train()
-    independent = tiny(unique_blocks=8, loops=1).double().train()
-    copied = deepcopy(shared.state_dict())
-    for j in range(4):
-        for name, value in shared.blocks[j].state_dict().items():
-            copied[f"blocks.{j+4}.{name}"] = value
-    independent.load_state_dict(copied)
+    rematerialized = tiny(checkpoint_blocks=True, checkpoint_decoder=True).double().train()
+    direct = tiny().double().train()
+    direct.load_state_dict(rematerialized.state_dict())
     def calc(model):
         result = model(*inputs())
         (result["root_logits"].square().sum()+result["anomaly_logits"].square().sum()).backward()
         return result
-    assert_same(calc(shared), calc(independent))
-    for j,block in enumerate(shared.blocks):
-        others = [dict(independent.blocks[k].named_parameters()) for k in [j, j+4]]
-        for name, param in block.named_parameters():
-            assert param.grad is not None and torch.isfinite(param.grad).all()
-            torch.testing.assert_close(param.grad, others[0][name].grad + others[1][name].grad,
-                                       atol=1e-9,rtol=1e-9)
+    assert_same(calc(direct), calc(rematerialized))
+    expected = dict(direct.named_parameters())
+    for name, param in rematerialized.named_parameters():
+        assert param.grad is not None and torch.isfinite(param.grad).all()
+        torch.testing.assert_close(param.grad, expected[name].grad, atol=1e-9, rtol=1e-9)
+    for block in direct.blocks:
+        assert block.query.weight.grad.abs().sum() > 0
+
+
+@pytest.mark.parametrize("override", [
+    {"architecture_id": "looped-trajectory-level-oea-4x2-v1", "unique_blocks": 4, "loops": 2},
+    {"unique_blocks": 4, "loops": 2},
+    {"unique_blocks": 8, "loops": 2},
+])
+def test_main_rejects_foreign_architectures(override):
+    cfg = asdict(ModelConfig())
+    with pytest.raises(ValueError):
+        ModelConfig.from_checkpoint(dict(cfg, **override))
+    with pytest.raises(ValueError):
+        ModelConfig(**dict(cfg, **override))
+    del cfg["architecture_id"]
+    with pytest.raises(ValueError, match="checkpoint architecture"):
+        ModelConfig.from_checkpoint(cfg)
 
 
 def test_single_sensor_and_missing_patches_causal_prefix():

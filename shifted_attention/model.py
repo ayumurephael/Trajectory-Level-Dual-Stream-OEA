@@ -1,4 +1,4 @@
-"""Looped trajectory-level OEA for end-to-end window RCA and pointwise TSAD."""
+"""Trajectory-Level Dual-Stream OEA for end-to-end window RCA and pointwise TSAD."""
 import math
 
 import torch
@@ -184,8 +184,8 @@ class SeedPool(nn.Module):
         return masked_rows(a + self.ff(self.ff_norm(a)), query_ok)
 
 
-class LoopedTrajectoryOEA(nn.Module):
-    """Four independently parameterized blocks, revisited in order on each loop."""
+class TrajectoryLevelOEA(nn.Module):
+    """Eight independently parameterized blocks, applied once in depth order."""
     def __init__(self, config=None):
         super().__init__()
         self.config = cfg = config or ModelConfig()
@@ -264,10 +264,9 @@ class LoopedTrajectoryOEA(nn.Module):
     def encode(self, state, valid, pe):
         residual = self.initial_residual(state, valid)
         order, inverse = self._time_order(valid)
-        for _ in range(self.config.loops):
-            for block in self.blocks:
-                state, residual = self._run(self.config.checkpoint_blocks, block,
-                                            state, residual, valid, pe, order, inverse)
+        for block in self.blocks:
+            state, residual = self._run(self.config.checkpoint_blocks, block,
+                                        state, residual, valid, pe, order, inverse)
         return state, residual
 
     def root_head(self, state, residual, valid):
@@ -308,40 +307,5 @@ class LoopedTrajectoryOEA(nn.Module):
         return {"root_logits": roots, "root_valid": root_valid,
                 "anomaly_logits": points, "anomaly_valid": point_valid}
 
-    @torch.no_grad()
-    def replay_window(self, values, observed, time, channel_valid, row_valid=None):
-        """Frozen E-only counterfactuals; equivalent to three runs with identical H.
-
-        Each independent block defines its own first-pass C and routing (Q,K).
-        Later passes reuse those block-specific tensors on the indicated E path.
-        This stores linear-size Q/K/C, never the full joint attention probabilities.
-        """
-        state, valid, pe, obs_pad = self.tokenize(values, observed, time, channel_valid, row_valid)
-        live = self.initial_residual(state, valid)
-        first_context = first_route = live
-        order, inverse = self._time_order(valid)
-        cache = []
-        eps = self.config.projection_epsilon
-        for loop_index in range(self.config.loops):
-            for block_id, block in enumerate(self.blocks):
-                state, q, k, v, c = block.update_state(state, valid, pe, order, inverse)
-                live = _reject(live, c, eps)
-                if loop_index == 0:
-                    cache.append((q, k, c))
-                    first_context = first_route = live
-                else:
-                    q0, k0, c0 = cache[block_id]
-                    first_context = _reject(first_context, c0, eps)
-                    first_route = _reject(first_route, block.history(q0, k0, v, valid), eps)
-        point, point_valid = self.point_head(state, obs_pad, values.shape[1])
-        results = {}
-        for name, residual in (("dynamic", live), ("first_context", first_context),
-                               ("first_routing", first_route)):
-            root, root_valid = self.root_head(state, residual, valid)
-            results[name] = {"root_logits": root, "root_valid": root_valid,
-                             "anomaly_logits": point, "anomaly_valid": point_valid}
-        return results
-
-
 # Existing project trainers and inference adapters import this construction name.
-ShiftedAttentionModel = LoopedTrajectoryOEA
+ShiftedAttentionModel = TrajectoryLevelOEA

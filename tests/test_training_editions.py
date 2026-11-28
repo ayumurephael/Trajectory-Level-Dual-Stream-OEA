@@ -1,7 +1,9 @@
 import hashlib
 import json
+from dataclasses import asdict
 import pytest
 
+from shifted_attention.config import ModelConfig
 from shifted_attention.data import Corpus, PROFILE, PRODUCTION_WIDTHS, ROUND1_EDITION, build_index, production_edition
 from shifted_attention.train import check_checkpoint_contract
 
@@ -58,13 +60,14 @@ def test_full_and_round1_require_matching_release_and_heldout(tmp_path):
 
 def test_cross_edition_checkpoint_and_index_rejected(tmp_path):
     # Even an identical hash vector cannot silently cross a declared edition.
-    old={"dataset":["a"*64,"b"*64,"c"*64],"steps":60000,"global_batch":24}
+    model_config = asdict(ModelConfig())
+    old={"dataset":["a"*64,"b"*64,"c"*64],"steps":60000,"global_batch":24,"model_config":model_config}
     new=dict(old,training_edition=ROUND1_EDITION)
-    check_checkpoint_contract({"contract":old},old)
-    check_checkpoint_contract({"contract":new},new)
+    check_checkpoint_contract({"contract":old, "model_config":model_config},old)
+    check_checkpoint_contract({"contract":new, "model_config":model_config},new)
     for checkpoint,contract in [(old,new),(new,old),(dict(new,dataset=["e"*64,*new["dataset"][1:]]),new)]:
         with pytest.raises(ValueError,match="resume contract differs"):
-            check_checkpoint_contract({"contract":checkpoint},contract)
+            check_checkpoint_contract({"contract":checkpoint, "model_config":model_config},contract)
 
     folder=tmp_path/"train"
     marker,audit=publish_stub(tmp_path,"train",240_000,ROUND1_EDITION)

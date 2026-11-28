@@ -3,7 +3,7 @@ from pathlib import Path
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Evaluate Looped Trajectory-Level OEA checkpoints on released real series")
+    parser = argparse.ArgumentParser(description="Evaluate eight-block Trajectory-Level OEA checkpoints on released real series")
     cmds = parser.add_subparsers(dest="action", required=True)
     prep = cmds.add_parser("prepare", help="Download and verify public benchmark assets")
     prep.add_argument("--data", required=True, type=Path)
@@ -11,7 +11,7 @@ def main(argv=None):
                       default=["tsad","chamber","msds"])
     for name in ("timercd","tsb","rca"):
         cmd = cmds.add_parser(name)
-        cmd.add_argument("--checkpoint", type=Path, help="Required for Looped Trajectory-Level OEA")
+        cmd.add_argument("--checkpoint", type=Path, help="Checkpoint for the eight independent blocks on main")
         cmd.add_argument("--predictor",choices=["oea","shifted","severity"] if name=="rca" else ["oea","shifted","severity","author"],
                          default="oea")
         cmd.add_argument("--data", type=Path, required=True)

@@ -132,7 +132,7 @@ def run(args):
         identity = predictor.identity
     else:
         predictor = Predictor(args.checkpoint,args.device)
-        identity = {"predictor":"looped-oea","checkpoint_sha256":digest(args.checkpoint),
+        identity = {"predictor":predictor.model.config.architecture_id,"checkpoint_sha256":digest(args.checkpoint),
                     "precision":predictor.precision}
     key = {**identity,"protocol":args.action,
            "metric_commit":TIMERCD_REV if paper else TSB_REV,"metric_engine":engine,

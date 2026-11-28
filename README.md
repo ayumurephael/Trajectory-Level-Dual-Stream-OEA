@@ -1,6 +1,15 @@
-# Looped Trajectory-Level OEA
+# Trajectory-Level Dual-Stream OEA
 
-A multivariate time-series model predicting an independent direct-root probability for each observed channel and a system-wide anomaly probability at each observed time step. Four independently parameterized Transformer blocks run in the order **0, 1, 2, 3, 0, 1, 2, 3**. At each call, every query token can read every strictly earlier patch of every other channel. The model has **8,632,130 trainable parameters** in its default configuration. [Method and equations](docs/METHOD.md) · [Model configuration](docs/architecture.json)
+A multivariate time-series model predicting an independent direct-root probability for each observed channel and a system-wide anomaly probability at each observed time step. Eight independently parameterized Transformer blocks run once each in the order **0, 1, 2, 3, 4, 5, 6, 7**. At each call, every query token can read every strictly earlier patch of every other channel. The model has **11,002,946 trainable parameters** in its default configuration. [Method and equations](docs/METHOD.md) · [Model configuration](docs/architecture.json)
+
+## Branches and checkpoints
+
+| Branch | Architecture ID | Encoder | Trainable parameters |
+|---|---|---|---:|
+| `main` | `trajectory-level-dual-stream-oea-8x1-v1` | Eight independent blocks, one pass | 11,002,946 |
+| [`looped-4x2`](https://github.com/ayumurephael/Trajectory-Level-Dual-Stream-OEA/tree/looped-4x2) | `looped-trajectory-level-oea-4x2-v1` | Four independent blocks, two passes | 8,632,130 |
+
+Train and evaluate each model using the branch and configuration recorded in its checkpoint. Use separate output directories for the two architectures. The current training campaign targets the four-block, two-pass model. The commands below reproduce a fresh eight-block run on `main`.
 
 ## Install and verify
 
@@ -11,7 +20,7 @@ python -m pip install -e '.[test,benchmarks,industrial]'
 python -m pytest -q
 ```
 
-The tests cover the dense attention oracle and gradients, strict history support, clock prefixes, missing observations, channel permutation, both task heads, same-block replay, serialization and the gradient identity for the eight-call unroll. CUDA tests compare the Triton forward and backward kernels with the PyTorch reference on compatible hardware. [Attention tests](tests/test_history_attention.py) · [Model tests](tests/test_model.py)
+The tests cover the dense attention oracle and gradients, strict history support, clock prefixes, missing observations, channel permutation, both task heads, serialization and the eight independent parameter sets. CUDA tests compare the Triton forward and backward kernels with the PyTorch reference on compatible hardware. [Attention tests](tests/test_history_attention.py) · [Model tests](tests/test_model.py)
 
 ## Score one window
 
@@ -22,13 +31,13 @@ import json
 from pathlib import Path
 import torch
 from shifted_attention.config import ModelConfig
-from shifted_attention.model import LoopedTrajectoryOEA
+from shifted_attention.model import TrajectoryLevelOEA
 
 config = ModelConfig(**json.loads(Path("docs/architecture.json").read_text()))
-model = LoopedTrajectoryOEA(config).eval()
+model = TrajectoryLevelOEA(config).eval()
 # For trained predictions, replace the two lines above with:
-# ckpt = torch.load("runs/oea-4x2/best.pt", map_location="cpu", weights_only=False)
-# model = LoopedTrajectoryOEA(ModelConfig(**ckpt["model_config"])).eval()
+# ckpt = torch.load("runs/oea-8x1/best.pt", map_location="cpu", weights_only=False)
+# model = TrajectoryLevelOEA(ModelConfig(**ckpt["model_config"])).eval()
 # model.load_state_dict(ckpt["model"], strict=True)
 
 values = torch.randn(1, 64, 4)                         # [B,T,N]
@@ -51,8 +60,8 @@ Generate or mount the released `sster-direct-state-20261125-v1` corpus. The roun
 
 ```sh
 torchrun --standalone --nproc-per-node=6 -m shifted_attention.train \
-  --dataset data/synthetic --output runs/oea-4x2 --seed 17 \
-  --unique-blocks 4 --loops 2 --steps 24000 --warmup 3000 --interval 2000 \
+  --dataset data/synthetic --output runs/oea-8x1 --seed 17 \
+  --unique-blocks 8 --loops 1 --steps 24000 --warmup 3000 --interval 2000 \
   --global-batch 24 --microbatch 1 --eval-batch 1
 ```
 
@@ -66,9 +75,9 @@ The TSAD commands fetch and verify the official series and scoring code, then ru
 
 ```sh
 oea-evaluate prepare --data data/real --assets tsad msds-services
-oea-evaluate tsb --checkpoint runs/oea-4x2/best.pt --data data/real --output results/tsb --split both
-oea-evaluate timercd --checkpoint runs/oea-4x2/best.pt --data data/real --output results/timercd --split both
-oea-evaluate rca --checkpoint runs/oea-4x2/best.pt --data data/real \
+oea-evaluate tsb --checkpoint runs/oea-8x1/best.pt --data data/real --output results/tsb --split both
+oea-evaluate timercd --checkpoint runs/oea-8x1/best.pt --data data/real --output results/timercd --split both
+oea-evaluate rca --checkpoint runs/oea-8x1/best.pt --data data/real \
   --ledger data/real/rca/msds-direct-service-logs.json --output results/msds
 ```
 
@@ -82,4 +91,4 @@ TSAD averages overlapping valid logits before applying sigmoid. RCA takes each c
 
 ## Sources
 
-Pretraining uses the project’s SCM data generator. The loader, task readouts and benchmark adapters build on the earlier dual-stream model. The TSAD protocols follow the authors’ TimeRCD and TSB-AD repositories. Pooling by Multihead Attention (PMA) follows Set Transformer. Recurrence is along network depth. The implementation uses the Apache 2.0 license. External datasets and benchmark code retain their upstream terms. [Previous dual-stream implementation](https://github.com/ayumurephael/Shifted_Attention) · [TimeRCD](https://github.com/thu-sail-lab/Time-RCD) · [TSB-AD](https://github.com/TheDatumOrg/TSB-AD) · [Set Transformer](https://proceedings.mlr.press/v97/lee19d.html) · [Universal Transformers](https://openreview.net/forum?id=HyzdRiR9Y7) · [License](LICENSE)
+Pretraining uses the project’s SCM data generator. The loader, task readouts and benchmark adapters build on the earlier dual-stream model. The TSAD protocols follow the authors’ TimeRCD and TSB-AD repositories. Pooling by Multihead Attention (PMA) follows Set Transformer. The implementation uses the Apache 2.0 license. External datasets and benchmark code retain their upstream terms. [Previous dual-stream implementation](https://github.com/ayumurephael/Shifted_Attention) · [TimeRCD](https://github.com/thu-sail-lab/Time-RCD) · [TSB-AD](https://github.com/TheDatumOrg/TSB-AD) · [Set Transformer](https://proceedings.mlr.press/v97/lee19d.html) · [License](LICENSE)

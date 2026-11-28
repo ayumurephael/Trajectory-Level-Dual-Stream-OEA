@@ -23,7 +23,7 @@ from torch.utils.data import DataLoader
 
 from .config import ModelConfig
 from .data import Corpus, atomic_json, build_index, collate, consumption_order, production_edition, validation_halves, MODES
-from .model import ShiftedAttentionModel
+from .model import TrajectoryLevelOEA
 from .resources import ResourceMeter,parameter_ledger
 
 
@@ -162,6 +162,9 @@ def prior_indices(table, seed, budget, cursor):
 
 
 def check_checkpoint_contract(saved, contract):
+    saved_config = ModelConfig.from_checkpoint(saved.get("model_config"))
+    if asdict(saved_config) != contract.get("model_config"):
+        raise ValueError("checkpoint resume contract differs from model configuration")
     if saved["contract"]!=contract:
         raise ValueError("checkpoint resume contract differs from saved data, schedule, world or architecture")
 
@@ -211,7 +214,7 @@ def run(args):
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
-    model=ShiftedAttentionModel(config).to(device)
+    model=TrajectoryLevelOEA(config).to(device)
     opt=torch.optim.AdamW(model.decay_parameter_groups(.05),lr=3e-4,betas=(.9,.95),eps=1e-8)
     net=DistributedDataParallel(model,device_ids=[local] if device.type=="cuda" else None,
                                 broadcast_buffers=False) if world>1 else model
@@ -385,8 +388,8 @@ def main():
     p.add_argument("--patch-chunk",type=int,default=8)
     p.add_argument("--source-chunk",type=int,default=128)
     p.add_argument("--device",default="cuda")
-    p.add_argument("--unique-blocks", type=int, default=4)
-    p.add_argument("--loops", type=int, default=2)
+    p.add_argument("--unique-blocks", type=int, choices=[8], default=ModelConfig.unique_blocks)
+    p.add_argument("--loops", type=int, choices=[1], default=ModelConfig.loops)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--root-seeds",type=int,default=4)
     p.add_argument("--point-seeds",type=int,default=2)

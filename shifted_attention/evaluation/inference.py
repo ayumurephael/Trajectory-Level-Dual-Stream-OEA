@@ -30,14 +30,14 @@ def normalizer(reference):
 class Predictor:
     def __init__(self, path, device):
         from shifted_attention.config import ModelConfig
-        from shifted_attention.model import ShiftedAttentionModel
+        from shifted_attention.model import TrajectoryLevelOEA
         self.device = torch.device(device)
         self.use_bfloat16 = self.device.type == "cuda" and torch.cuda.get_device_capability(self.device)[0] >= 8
         self.precision = "bf16-matmul-fp32-state" if self.use_bfloat16 else "fp32"
         ckpt = torch.load(Path(path), map_location="cpu", weights_only=False)
         config = dict(ckpt["model_config"])
         weights = ckpt["model"]
-        self.model = ShiftedAttentionModel(ModelConfig(**config))
+        self.model = TrajectoryLevelOEA(ModelConfig.from_checkpoint(config))
         self.model.load_state_dict(weights, strict=True)
         self.model.to(self.device).eval()
 

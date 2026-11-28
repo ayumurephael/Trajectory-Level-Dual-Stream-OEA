@@ -1,4 +1,4 @@
-"""Forward GEMM accounting for the Looped Trajectory-Level OEA training ledger."""
+"""Forward GEMM accounting for the eight-layer Trajectory-Level Dual-Stream OEA."""
 
 
 def forward_flops(cfg, batch, rows, channels):
@@ -25,7 +25,7 @@ def forward_flops(cfg, batch, rows, channels):
     temporal_pairs = batch * channels * p * (p + 1) // 2
     history_pairs = batch * channels * (channels - 1) * p * (p - 1) // 2
     one_execution = 32 * tokens * d * d + 4 * d * (temporal_pairs + history_pairs)
-    encoder = cfg.unique_blocks * cfg.loops * one_execution
+    encoder = cfg.depth * one_execution
     tokenizer = tokens * corrected(3 * w, d)
     root = batch * channels * (pool(cfg.root_seeds, p) + corrected(cfg.root_seeds * f, f) + 2 * f)
     point = 2 * tokens * d * w * f + batch * p * w * (

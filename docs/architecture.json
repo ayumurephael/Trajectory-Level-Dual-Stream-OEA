@@ -1,10 +1,10 @@
 {
-  "architecture_id": "looped-trajectory-level-oea-4x2-v1",
+  "architecture_id": "trajectory-level-dual-stream-oea-8x1-v1",
   "patch_width": 8,
   "stream_width": 192,
   "heads": 6,
-  "unique_blocks": 4,
-  "loops": 2,
+  "unique_blocks": 8,
+  "loops": 1,
   "root_seeds": 4,
   "point_seeds": 2,
   "patch_chunk_size": 8,
